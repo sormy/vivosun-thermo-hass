@@ -11,10 +11,10 @@ from homeassistant.const import (
     UnitOfTemperature,
 )
 
-from custom_components.vivosun_thermo.const import DOMAIN, SENSOR_TYPES
+from custom_components.vivosun_thermo.const import DEVICE_SENSOR_TYPES, DOMAIN, SENSOR_TYPES
 from custom_components.vivosun_thermo.coordinator import VivosunThermoSensorCoordinator
 from custom_components.vivosun_thermo.sensor import (
-    VivosunThermoBatterySensor,
+    VivosunThermoDeviceSensor,
     VivosunThermoSensor,
     async_setup_entry,
 )
@@ -23,6 +23,11 @@ from custom_components.vivosun_thermo.sensor import (
 def description(key):
     """The SensorEntityDescription a platform would hand the entity for `key`."""
     return next(d for d in SENSOR_TYPES if d.key == key)
+
+
+def device_description(key):
+    """The device-level SensorEntityDescription for `key`."""
+    return next(d for d in DEVICE_SENSOR_TYPES if d.key == key)
 
 
 class TestVivosunThermoSensor:
@@ -244,46 +249,84 @@ class TestVivosunThermoSensor:
         unique_ids = [s._attr_unique_id for s in sensors]
         assert len(unique_ids) == len(set(unique_ids))  # All unique
 
-    async def test_battery_sensor_attributes(self, hass, mock_config_entry):
-        """The battery sensor is one per device, a diagnostic voltage."""
+    @pytest.mark.parametrize(
+        ("key", "name", "device_class", "unit", "entity_category", "precision", "value"),
+        [
+            ("battery", "Battery", SensorDeviceClass.BATTERY, PERCENTAGE, None, 0, 81),
+            (
+                "battery_voltage",
+                "Battery Voltage",
+                SensorDeviceClass.VOLTAGE,
+                UnitOfElectricPotential.VOLT,
+                EntityCategory.DIAGNOSTIC,
+                2,
+                4.51,
+            ),
+        ],
+        ids=["battery", "battery_voltage"],
+    )
+    async def test_device_sensor_attributes(
+        self,
+        hass,
+        mock_config_entry,
+        key,
+        name,
+        device_class,
+        unit,
+        entity_category,
+        precision,
+        value,
+    ):
+        """Device sensors are one per device: the battery level and its diagnostic voltage."""
         coordinator = VivosunThermoSensorCoordinator(hass, mock_config_entry)
         coordinator.data = {
             "main": {"temperature_c": 22.5, "humidity": 65.0, "vpd": 0.95},
+            "battery": 81,
             "battery_voltage": 4.51,
         }
 
-        sensor = VivosunThermoBatterySensor(coordinator)
+        sensor = VivosunThermoDeviceSensor(coordinator, device_description(key))
 
-        assert sensor.name == "Battery Voltage"
-        assert sensor.device_class == SensorDeviceClass.VOLTAGE
+        assert sensor.name == name
+        assert sensor.device_class == device_class
         assert sensor.state_class == SensorStateClass.MEASUREMENT
-        assert sensor.native_unit_of_measurement == UnitOfElectricPotential.VOLT
-        assert sensor.entity_category == EntityCategory.DIAGNOSTIC
-        assert sensor.suggested_display_precision == 2
-        assert sensor._attr_unique_id == "ThermoBeacon2-AA:BB:CC:DD:EE:FF-battery_voltage"
+        assert sensor.native_unit_of_measurement == unit
+        assert sensor.entity_category == entity_category
+        assert sensor.suggested_display_precision == precision
+        assert sensor._attr_unique_id == f"ThermoBeacon2-AA:BB:CC:DD:EE:FF-{key}"
         assert sensor._attr_device_info["identifiers"] == {(DOMAIN, "AA:BB:CC:DD:EE:FF")}
-        assert sensor.native_value == 4.51
+        assert sensor.native_value == value
         assert sensor.available is True
 
-    async def test_battery_sensor_unavailable_without_voltage(self, hass, mock_config_entry):
+    @pytest.mark.parametrize("key", ["battery", "battery_voltage"])
+    async def test_device_sensor_unavailable_without_reading(self, hass, mock_config_entry, key):
         """Active mode has no battery reading, so the sensor is unavailable."""
         coordinator = VivosunThermoSensorCoordinator(hass, mock_config_entry)
         coordinator.data = {
             "main": {"temperature_c": 22.5, "humidity": 65.0, "vpd": 0.95},
+            "battery": None,
             "battery_voltage": None,
         }
 
-        sensor = VivosunThermoBatterySensor(coordinator)
+        sensor = VivosunThermoDeviceSensor(coordinator, device_description(key))
 
         assert sensor.native_value is None
         assert sensor.available is False
 
-    async def test_async_setup_entry_adds_battery_sensor(self, hass, mock_config_entry):
-        """A battery reading at setup adds one battery sensor beside the probe sensors."""
+    @pytest.mark.parametrize(
+        ("battery", "battery_voltage", "expected_device_sensors"),
+        [(81, 4.51, 2), (None, None, 0)],
+        ids=["passive", "active"],
+    )
+    async def test_async_setup_entry_adds_device_sensors(
+        self, hass, mock_config_entry, battery, battery_voltage, expected_device_sensors
+    ):
+        """A battery reading at setup adds the device sensors beside the probe sensors."""
         coordinator = VivosunThermoSensorCoordinator(hass, mock_config_entry)
         coordinator.data = {
             "main": {"temperature_c": 22.5, "humidity": 65.0, "vpd": 0.95},
-            "battery_voltage": 4.51,
+            "battery": battery,
+            "battery_voltage": battery_voltage,
         }
 
         mock_config_entry.runtime_data = coordinator
@@ -295,5 +338,6 @@ class TestVivosunThermoSensor:
 
         await async_setup_entry(hass, mock_config_entry, mock_add_entities)
 
-        assert len(entities) == 4
-        assert sum(isinstance(e, VivosunThermoBatterySensor) for e in entities) == 1
+        assert len(entities) == 3 + expected_device_sensors
+        device_sensors = [e for e in entities if isinstance(e, VivosunThermoDeviceSensor)]
+        assert len(device_sensors) == expected_device_sensors

@@ -54,6 +54,12 @@ _ADV_EXTERNAL_HUMIDITY_OFFSET: Final = 14
 _ADV_COUNTER_OFFSET: Final = 16
 _ADV_PAYLOAD_MIN_SIZE: Final = _ADV_COUNTER_OFFSET + 4
 
+_MILLIVOLTS_PER_VOLT: Final = 1000
+
+# Three alkaline AAA cells, 1.1 to 1.6 V each. NiMH cells sit lower and read as partly drained.
+_BATTERY_EMPTY_VOLTS: Final = 3.3
+_BATTERY_FULL_VOLTS: Final = 4.8
+
 
 class ProbeData(TypedDict):
     temperature_c: float
@@ -64,7 +70,8 @@ class ProbeData(TypedDict):
 class SensorData(TypedDict):
     main: ProbeData
     external: ProbeData | None
-    # Volts. Only the broadcast carries it, so it is None in active mode.
+    # Only the broadcast carries the battery, so both are None in active mode.
+    battery: int | None
     battery_voltage: float | None
 
 
@@ -126,7 +133,9 @@ class VivosunThermoSensorCoordinator(DataUpdateCoordinator[SensorData]):
             _ADV_EXTERNAL_TEMP_OFFSET,
             _ADV_EXTERNAL_HUMIDITY_OFFSET,
         )
-        data["battery_voltage"] = unpack_from("<H", payload, _ADV_BATTERY_MV_OFFSET)[0] / 1000
+        voltage = unpack_from("<H", payload, _ADV_BATTERY_MV_OFFSET)[0] / _MILLIVOLTS_PER_VOLT
+        data["battery"] = battery_percentage(voltage)
+        data["battery_voltage"] = voltage
         return data
 
     def _resolve_device(self) -> BLEDevice:
@@ -223,4 +232,11 @@ class VivosunThermoSensorCoordinator(DataUpdateCoordinator[SensorData]):
             if external_probe_available
             else None
         )
-        return SensorData(main=main_probe, external=external_probe, battery_voltage=None)
+        return SensorData(
+            main=main_probe, external=external_probe, battery=None, battery_voltage=None
+        )
+
+
+def battery_percentage(voltage: float) -> int:
+    charge = (voltage - _BATTERY_EMPTY_VOLTS) / (_BATTERY_FULL_VOLTS - _BATTERY_EMPTY_VOLTS)
+    return round(min(max(charge, 0), 1) * 100)

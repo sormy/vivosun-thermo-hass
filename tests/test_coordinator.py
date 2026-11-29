@@ -9,7 +9,10 @@ from bleak.exc import BleakError
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from custom_components.vivosun_thermo.const import CONF_UPDATE_MODE, UpdateMode
-from custom_components.vivosun_thermo.coordinator import VivosunThermoSensorCoordinator
+from custom_components.vivosun_thermo.coordinator import (
+    VivosunThermoSensorCoordinator,
+    battery_percentage,
+)
 
 
 def _advertisement(
@@ -103,6 +106,7 @@ class TestVivosunThermoSensorCoordinator:
         assert result["external"]["temperature_c"] == 18.0
         assert result["external"]["humidity"] == 70.0
         assert 0.5 < result["external"]["vpd"] < 0.7
+        assert result["battery"] is None
         assert result["battery_voltage"] is None
 
     async def test_decode_raw_data_main_only(self, valid_sensor_data_main_only):
@@ -386,6 +390,7 @@ class TestVivosunThermoSensorCoordinator:
         assert first["external"] is not None
         assert first["external"]["temperature_c"] == 18.0
         assert first["external"]["humidity"] == 70.0
+        assert first["battery"] == 100
         assert first["battery_voltage"] == 4.96
         last_service_info.assert_called_with(hass, "AA:BB:CC:DD:EE:FF", connectable=False)
 
@@ -405,7 +410,7 @@ class TestVivosunThermoSensorCoordinator:
         assert data["external"] is None
 
     @pytest.mark.parametrize(
-        ("regular_counter", "button_counter", "expected_temp", "expected_battery"),
+        ("regular_counter", "button_counter", "expected_temp", "expected_voltage"),
         [(200, 150, 22.5, 4.51), (150, 200, 20.0, 4.5)],
         ids=["regular_newer", "button_newer"],
     )
@@ -417,7 +422,7 @@ class TestVivosunThermoSensorCoordinator:
         regular_counter,
         button_counter,
         expected_temp,
-        expected_battery,
+        expected_voltage,
     ):
         """Home Assistant keeps the last 0x0019 and 0x8019 records; the newer one is used."""
         mock_config_entry.options = {CONF_UPDATE_MODE: UpdateMode.PASSIVE}
@@ -432,7 +437,7 @@ class TestVivosunThermoSensorCoordinator:
         data = await coordinator._read_sensor_data()
 
         assert data["main"]["temperature_c"] == expected_temp
-        assert data["battery_voltage"] == expected_battery
+        assert data["battery_voltage"] == expected_voltage
 
     async def test_passive_skips_short_record(self, hass, mock_config_entry, last_service_info):
         """A truncated record is ignored when the other company id carries a full one."""
@@ -498,6 +503,17 @@ class TestVivosunThermoSensorCoordinator:
         data = await coordinator._read_sensor_data()
 
         assert data["main"]["temperature_c"] == 22.5
+        assert data["battery"] is None
         assert data["battery_voltage"] is None
         mock_bleak_client.start_notify.assert_called_once()
         last_service_info.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("voltage", "expected"),
+    [(5.1, 100), (4.8, 100), (4.05, 50), (4.51, 81), (3.3, 0), (2.9, 0)],
+    ids=["above_full", "full", "half", "partway", "empty", "below_empty"],
+)
+def test_battery_percentage(voltage, expected):
+    """Three alkaline AAA cells, clamped to 0..100."""
+    assert battery_percentage(voltage) == expected

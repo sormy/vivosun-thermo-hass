@@ -1,7 +1,7 @@
 """The lookup tables must agree with the shape the coordinator decodes."""
 
 from custom_components.vivosun_thermo.const import (
-    BATTERY_VOLTAGE_SENSOR,
+    DEVICE_SENSOR_TYPES,
     PROBE_TYPES,
     SENSOR_TYPES,
 )
@@ -15,16 +15,14 @@ class TestTablesMatchDecodedShape:
         """A description whose key is not decoded would KeyError on every state read."""
         assert {d.key for d in SENSOR_TYPES} == set(ProbeData.__annotations__)
 
-    def test_probe_types_cover_decoded_probes(self):
-        """A probe absent from the table gets no entities; an unknown one gets dead ones."""
-        device_readings = {BATTERY_VOLTAGE_SENSOR.key}
-        assert set(PROBE_TYPES) == set(SensorData.__annotations__) - device_readings
-
-    def test_battery_sensor_key_is_decoded(self):
-        """The battery sensor reads its key straight from the decoded data."""
-        assert BATTERY_VOLTAGE_SENSOR.key in SensorData.__annotations__
+    def test_tables_cover_decoded_data(self):
+        """Every decoded key is a probe or a device reading; an unknown one gets dead entities."""
+        device_keys = {d.key for d in DEVICE_SENSOR_TYPES}
+        assert set(PROBE_TYPES) | device_keys == set(SensorData.__annotations__)
+        assert not set(PROBE_TYPES) & device_keys
 
     def test_sensor_type_keys_are_unique(self):
         """Duplicate keys would build two entities sharing a unique_id."""
-        keys = [d.key for d in SENSOR_TYPES]
-        assert len(keys) == len(set(keys))
+        for table in (SENSOR_TYPES, DEVICE_SENSOR_TYPES):
+            keys = [d.key for d in table]
+            assert len(keys) == len(set(keys))

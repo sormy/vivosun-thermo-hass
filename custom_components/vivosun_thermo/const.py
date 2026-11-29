@@ -67,16 +67,25 @@ SENSOR_TYPES: Final = (
     ),
 )
 
-# One per device, not per probe. Voltage rather than a percentage: the device takes three AAA
-# cells, and alkaline and NiMH cells sit at very different voltages for the same charge.
-BATTERY_VOLTAGE_SENSOR: Final = SensorEntityDescription(
-    key="battery_voltage",
-    name="Battery Voltage",
-    native_unit_of_measurement=UnitOfElectricPotential.VOLT,
-    device_class=SensorDeviceClass.VOLTAGE,
-    state_class=SensorStateClass.MEASUREMENT,
-    entity_category=EntityCategory.DIAGNOSTIC,
-    suggested_display_precision=2,
+# One per device, not per probe.
+DEVICE_SENSOR_TYPES: Final = (
+    SensorEntityDescription(
+        key="battery",
+        name="Battery",
+        native_unit_of_measurement=PERCENTAGE,
+        device_class=SensorDeviceClass.BATTERY,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+    ),
+    SensorEntityDescription(
+        key="battery_voltage",
+        name="Battery Voltage",
+        native_unit_of_measurement=UnitOfElectricPotential.VOLT,
+        device_class=SensorDeviceClass.VOLTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        suggested_display_precision=2,
+    ),
 )
 
 
